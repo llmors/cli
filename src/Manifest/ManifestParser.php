@@ -11,9 +11,11 @@ use ClanCats\SchemaScript\Node\Type\GenericTypeNode;
 use ClanCats\SchemaScript\Node\Type\SimpleTypeNode;
 use ClanCats\SchemaScript\Parser\ScopeParser;
 use Llmor\Cli\Manifest\Builder\AppDefinitionBuilder;
+use Llmor\Cli\Manifest\Builder\ClientDefinitionBuilder;
 use Llmor\Cli\Manifest\Builder\ConfigDefinitionBuilder;
 use Llmor\Cli\Manifest\Builder\DeclarationContext;
 use Llmor\Cli\Manifest\Builder\FunctionDefinitionBuilder;
+use Llmor\Cli\Manifest\Builder\SecretDefinitionBuilder;
 use Throwable;
 
 /**
@@ -38,6 +40,12 @@ final class ManifestParser
 
     /** The parent type that marks a declaration as this project's own settings. */
     public const CONFIG_TYPE = 'Config';
+
+    /** The parent type that marks a vendor secret the project needs to exist. */
+    public const SECRET_TYPE = 'Secret';
+
+    /** The parent type that marks the credentials a consumer uses to reach the apps. */
+    public const CLIENT_TYPE = 'Client';
 
     /**
      * @throws ManifestException
@@ -64,9 +72,13 @@ final class ManifestParser
         $functionBuilder = new FunctionDefinitionBuilder();
         $appBuilder = new AppDefinitionBuilder();
         $configBuilder = new ConfigDefinitionBuilder();
+        $secretBuilder = new SecretDefinitionBuilder();
+        $clientBuilder = new ClientDefinitionBuilder();
 
         $functions = [];
         $apps = [];
+        $secrets = [];
+        $clients = [];
         $config = null;
         $seen = [];
 
@@ -75,6 +87,8 @@ final class ManifestParser
                 self::hasParentType($model, self::FUNCTION_TYPE) => 'function',
                 self::hasParentType($model, self::APP_TYPE) => 'app',
                 self::hasParentType($model, self::CONFIG_TYPE) => 'config',
+                self::hasParentType($model, self::SECRET_TYPE) => 'secret',
+                self::hasParentType($model, self::CLIENT_TYPE) => 'client',
                 default => null,
             };
 
@@ -95,6 +109,10 @@ final class ManifestParser
                 $functions[] = $functionBuilder->build($model, $ctx);
             } elseif ('app' === $kind) {
                 $apps[] = $appBuilder->build($model, $ctx);
+            } elseif ('secret' === $kind) {
+                $secrets[] = $secretBuilder->build($model, $ctx);
+            } elseif ('client' === $kind) {
+                $clients[] = $clientBuilder->build($model, $ctx);
             } else {
                 // A project has one set of settings, and two blocks would leave which of
                 // them wins to source order — so a second one is a mistake, not a merge.
@@ -107,7 +125,7 @@ final class ManifestParser
             }
         }
 
-        $manifest = new Manifest($path, $functions, $apps, $config);
+        $manifest = new Manifest($path, $functions, $apps, $config, $secrets, $clients);
         $this->linkDeclarations($manifest, $seen);
 
         return $manifest;
@@ -160,6 +178,37 @@ final class ManifestParser
 
                 if ('app' !== $kind) {
                     throw $ctx->invalid(\sprintf('%s references "%s", which is a %s, not an app', $where, $subagent->target, $kind));
+                }
+            }
+        }
+
+        // Two declarations naming the same remote secret would fight over its
+        // description on every sync, and either could be the one `secrets:set` meant.
+        $secretNames = [];
+        foreach ($manifest->secrets as $secret) {
+            if (isset($secretNames[$secret->name])) {
+                $ctx = new DeclarationContext('secret', $secret->declaration, $manifest->path, $manifest->directory());
+
+                throw $ctx->invalid(\sprintf('[name] "%s" is already declared by "%s"', $secret->name, $secretNames[$secret->name]));
+            }
+            $secretNames[$secret->name] = $secret->declaration;
+        }
+
+        foreach ($manifest->clients as $client) {
+            $ctx = new DeclarationContext('client', $client->declaration, $manifest->path, $manifest->directory());
+
+            foreach ($client->targets as $target) {
+                // A numeric target addresses an app outside this manifest directly.
+                if (null !== $target->appId) {
+                    continue;
+                }
+
+                $kind = $kinds[$target->app] ?? null;
+                if (null === $kind) {
+                    throw $ctx->invalid(\sprintf('[apps] → %s references undeclared app "%s" — declare it, or use its numeric id', $target->key, $target->app));
+                }
+                if ('app' !== $kind) {
+                    throw $ctx->invalid(\sprintf('[apps] → %s references "%s", which is a %s, not an app', $target->key, $target->app, $kind));
                 }
             }
         }

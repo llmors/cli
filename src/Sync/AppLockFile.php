@@ -31,7 +31,15 @@ use JsonException;
  * site: resolution rewrites the file too (a stale entry is forgotten), so a `$dryRun`
  * flag threaded through the writers would still have left that path writing.
  *
+ * It also binds `: Client` declarations to the llmor client records they minted or
+ * adopted, under `vendors.<vendor>.clients.<declaration>`: `keys.<key>` for the live
+ * client of each consumer key, and `retiring` for the previous generation a two-phase
+ * rotation keeps alive until the consumer is deployed. Ids and names only — a token
+ * never reaches this file.
+ *
  * @phpstan-type LockApp array{id: int, app_type: string}
+ * @phpstan-type LockClient array{id: int, app_id: int, name: string, undelivered: list<string>}
+ * @phpstan-type LockRetiring array{id: int, app_id: int, name: string, key: string}
  */
 final class AppLockFile
 {
@@ -140,7 +148,7 @@ final class AppLockFile
             return;
         }
 
-        $this->mutate($vendorKey, static function (array $apps) use ($declaration, $id, $appType): array {
+        $this->mutate($vendorKey, 'apps', static function (array $apps) use ($declaration, $id, $appType): array {
             $apps[$declaration] = ['id' => $id, 'app_type' => $appType];
 
             return $apps;
@@ -163,7 +171,7 @@ final class AppLockFile
             return;
         }
 
-        $this->mutate($vendorKey, static function (array $apps) use ($declaration): array {
+        $this->mutate($vendorKey, 'apps', static function (array $apps) use ($declaration): array {
             unset($apps[$declaration]);
 
             return $apps;
@@ -171,16 +179,212 @@ final class AppLockFile
     }
 
     /**
-     * Re-read from disk, apply a change to one vendor's app map, write atomically.
+     * The client a `: Client` declaration holds for one consumer key, or null.
      *
-     * The re-read is what keeps two terminals from clobbering each other, and what
-     * preserves sections and keys this version doesn't know about.
+     * @return LockClient|null
+     */
+    public function client(string $vendorKey, string $declaration, string $key): ?array
+    {
+        $entry = Json::mapOf(Json::mapOf($this->clientSection($vendorKey, $declaration)['keys'] ?? null)[$key] ?? null);
+
+        $id = Json::idOf($entry['id'] ?? null);
+        $appId = Json::idOf($entry['app_id'] ?? null);
+        if (null === $id || null === $appId) {
+            if ([] !== $entry) {
+                $this->warnings[] = \sprintf('Ignoring malformed %s entry for client "%s" → %s.', self::FILE_NAME, $declaration, $key);
+            }
+
+            return null;
+        }
+
+        $undelivered = [];
+        foreach (Json::listOf($entry['undelivered'] ?? null) as $sink) {
+            if (\is_string($sink) && '' !== $sink) {
+                $undelivered[] = $sink;
+            }
+        }
+
+        return ['id' => $id, 'app_id' => $appId, 'name' => Json::stringOf($entry['name'] ?? null), 'undelivered' => $undelivered];
+    }
+
+    /**
+     * Every client id any declaration of this vendor holds — live or retiring — so
+     * adoption never hands one record to two declarations (`pjas_prod` and
+     * `pjas_stage` with overlapping prefixes would otherwise share a token).
      *
+     * @return array<int, string> id => "declaration → key"
+     */
+    public function claimedClientIds(string $vendorKey): array
+    {
+        $claimed = [];
+        foreach (\array_keys($this->clientSections($vendorKey)) as $declaration) {
+            $declaration = (string) $declaration;
+            foreach (\array_keys(Json::mapOf($this->clientSection($vendorKey, $declaration)['keys'] ?? null)) as $key) {
+                $entry = $this->client($vendorKey, $declaration, (string) $key);
+                if (null !== $entry) {
+                    $claimed[$entry['id']] = $declaration.' → '.$key;
+                }
+            }
+            foreach ($this->retiring($vendorKey, $declaration) as $old) {
+                $claimed[$old['id']] = $declaration.' → '.$old['key'].' (retiring)';
+            }
+        }
+
+        return $claimed;
+    }
+
+    /**
+     * Bind a consumer key to a client and flush immediately — a minted client nobody
+     * recorded is a live credential nobody will ever rotate.
+     *
+     * @param list<string> $undelivered sinks that did not receive the current token
+     *
+     * @throws SyncException
+     */
+    public function recordClient(string $vendorKey, string $declaration, string $key, int $id, int $appId, string $name, array $undelivered = []): void
+    {
+        $existing = $this->client($vendorKey, $declaration, $key);
+        if (null !== $existing && ['id' => $id, 'app_id' => $appId, 'name' => $name, 'undelivered' => $undelivered] === $existing) {
+            return;
+        }
+
+        $this->mutateClient($vendorKey, $declaration, static function (array $section) use ($key, $id, $appId, $name, $undelivered): array {
+            $keys = Json::mapOf($section['keys'] ?? null);
+            $entry = ['app_id' => $appId, 'id' => $id, 'name' => $name];
+            if ([] !== $undelivered) {
+                $entry['undelivered'] = $undelivered;
+            }
+            $keys[$key] = $entry;
+            $section['keys'] = $keys;
+
+            return $section;
+        });
+    }
+
+    /**
+     * Drop a key's binding — after the server said the client is gone.
+     *
+     * @throws SyncException
+     */
+    public function forgetClient(string $vendorKey, string $declaration, string $key): void
+    {
+        if (null === (Json::mapOf($this->clientSection($vendorKey, $declaration)['keys'] ?? null)[$key] ?? null)) {
+            return;
+        }
+
+        $this->mutateClient($vendorKey, $declaration, static function (array $section) use ($key): array {
+            $keys = Json::mapOf($section['keys'] ?? null);
+            unset($keys[$key]);
+            $section['keys'] = $keys;
+
+            return $section;
+        });
+    }
+
+    /**
+     * The previous generation a two-phase rotation left alive until `clients:retire`.
+     *
+     * @return list<LockRetiring>
+     */
+    public function retiring(string $vendorKey, string $declaration): array
+    {
+        $retiring = [];
+        foreach (Json::listOf($this->clientSection($vendorKey, $declaration)['retiring'] ?? null) as $item) {
+            $item = Json::mapOf($item);
+            $id = Json::idOf($item['id'] ?? null);
+            $appId = Json::idOf($item['app_id'] ?? null);
+            if (null !== $id && null !== $appId) {
+                $retiring[] = ['id' => $id, 'app_id' => $appId, 'name' => Json::stringOf($item['name'] ?? null), 'key' => Json::stringOf($item['key'] ?? null)];
+            }
+        }
+
+        return $retiring;
+    }
+
+    /**
+     * @param LockRetiring $entry
+     *
+     * @throws SyncException
+     */
+    public function addRetiring(string $vendorKey, string $declaration, array $entry): void
+    {
+        $this->mutateClient($vendorKey, $declaration, static function (array $section) use ($entry): array {
+            $list = Json::listOf($section['retiring'] ?? null);
+            $list[] = ['app_id' => $entry['app_id'], 'id' => $entry['id'], 'key' => $entry['key'], 'name' => $entry['name']];
+            $section['retiring'] = $list;
+
+            return $section;
+        });
+    }
+
+    /**
+     * @throws SyncException
+     */
+    public function removeRetiring(string $vendorKey, string $declaration, int $id): void
+    {
+        $this->mutateClient($vendorKey, $declaration, static function (array $section) use ($id): array {
+            $kept = [];
+            foreach (Json::listOf($section['retiring'] ?? null) as $item) {
+                if (Json::idOf(Json::mapOf($item)['id'] ?? null) !== $id) {
+                    $kept[] = $item;
+                }
+            }
+            if ([] === $kept) {
+                unset($section['retiring']);
+            } else {
+                $section['retiring'] = $kept;
+            }
+
+            return $section;
+        });
+    }
+
+    /**
      * @param callable(array<string, mixed>): array<string, mixed> $change
      *
      * @throws SyncException
      */
-    private function mutate(string $vendorKey, callable $change): void
+    private function mutateClient(string $vendorKey, string $declaration, callable $change): void
+    {
+        $this->mutate($vendorKey, 'clients', static function (array $clients) use ($declaration, $change): array {
+            $clients[$declaration] = $change(Json::mapOf($clients[$declaration] ?? null));
+
+            return $clients;
+        });
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function clientSection(string $vendorKey, string $declaration): array
+    {
+        return Json::mapOf($this->clientSections($vendorKey)[$declaration] ?? null);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function clientSections(string $vendorKey): array
+    {
+        $this->document ??= $this->read();
+
+        $vendors = Json::mapOf($this->document['vendors'] ?? null);
+
+        return Json::mapOf(Json::mapOf($vendors[$vendorKey] ?? null)['clients'] ?? null);
+    }
+
+    /**
+     * Re-read from disk, apply a change to one section of one vendor, write atomically.
+     *
+     * The re-read is what keeps two terminals from clobbering each other, and what
+     * preserves sections and keys this version doesn't know about.
+     *
+     * @param 'apps'|'clients'                                     $section
+     * @param callable(array<string, mixed>): array<string, mixed> $change
+     *
+     * @throws SyncException
+     */
+    private function mutate(string $vendorKey, string $section, callable $change): void
     {
         if ($this->readOnly) {
             return;
@@ -190,7 +394,7 @@ final class AppLockFile
 
         $vendors = Json::mapOf($document['vendors'] ?? null);
         $vendor = Json::mapOf($vendors[$vendorKey] ?? null);
-        $vendor['apps'] = $change(Json::mapOf($vendor['apps'] ?? null));
+        $vendor[$section] = $change(Json::mapOf($vendor[$section] ?? null));
         $vendors[$vendorKey] = $vendor;
 
         $document['version'] = self::VERSION;
@@ -292,6 +496,22 @@ final class AppLockFile
             $apps = Json::mapOf($section['apps'] ?? null);
             \ksort($apps);
             $section['apps'] = $apps;
+
+            if (isset($section['clients'])) {
+                $clients = Json::mapOf($section['clients']);
+                \ksort($clients);
+                foreach ($clients as $declaration => $client) {
+                    $client = Json::mapOf($client);
+                    if (isset($client['keys'])) {
+                        $keys = Json::mapOf($client['keys']);
+                        \ksort($keys);
+                        $client['keys'] = $keys;
+                    }
+                    \ksort($client);
+                    $clients[$declaration] = $client;
+                }
+                $section['clients'] = $clients;
+            }
             \ksort($section);
             $vendors[$key] = $section;
         }

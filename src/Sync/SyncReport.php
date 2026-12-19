@@ -17,6 +17,9 @@ final class SyncReport
     /** @var list<SyncError> */
     public array $errors = [];
 
+    /** @var list<array{subject: string, message: string}> warnings no single outcome owns */
+    private array $looseWarnings = [];
+
     public function addResult(SyncOutcome $result): void
     {
         $this->results[] = $result;
@@ -27,21 +30,31 @@ final class SyncReport
         $this->errors[] = $error;
     }
 
+    /**
+     * A warning that belongs to no one declaration — a pass that had to be skipped, or
+     * a check across several of them.
+     */
+    public function addWarning(string $subject, string $message): void
+    {
+        $this->looseWarnings[] = ['subject' => $subject, 'message' => $message];
+    }
+
     public function hasErrors(): bool
     {
         return [] !== $this->errors;
     }
 
     /**
-     * @return array{created: int, updated: int, unchanged: int}
+     * @return array{created: int, updated: int, unchanged: int, missing: int}
      */
     public function actionCounts(): array
     {
-        $counts = ['created' => 0, 'updated' => 0, 'unchanged' => 0];
+        $counts = ['created' => 0, 'updated' => 0, 'unchanged' => 0, 'missing' => 0];
         foreach ($this->results as $result) {
             match ($result->action()) {
                 SyncOutcome::CREATED => $counts['created']++,
                 SyncOutcome::UPDATED => $counts['updated']++,
+                SyncOutcome::MISSING => $counts['missing']++,
                 default => $counts['unchanged']++,
             };
         }
@@ -69,7 +82,7 @@ final class SyncReport
      */
     public function warnings(): array
     {
-        $warnings = [];
+        $warnings = $this->looseWarnings;
         foreach ($this->results as $result) {
             foreach ($result->warnings() as $message) {
                 $warnings[] = ['subject' => $result->subject(), 'message' => $message];

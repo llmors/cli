@@ -124,6 +124,7 @@ abstract class AbstractManifestCommand extends AbstractVendorCommand
             [$glyph, $tag] = match ($result->action()) {
                 SyncOutcome::CREATED => ['<ok>✓</ok>', 'ok'],
                 SyncOutcome::UPDATED => ['<warn>●</warn>', 'warn'],
+                SyncOutcome::MISSING => ['<warn>!</warn>', 'warn'],
                 default => ['<muted>·</muted>', 'muted'],
             };
 
@@ -189,7 +190,7 @@ abstract class AbstractManifestCommand extends AbstractVendorCommand
             $counts['created'],
             $counts['updated'],
             $counts['unchanged'],
-        );
+        ).($counts['missing'] > 0 ? \sprintf(', %d missing', $counts['missing']) : '');
 
         if (!$report->hasErrors()) {
             $io->success($ok);

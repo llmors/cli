@@ -13,9 +13,13 @@
 /box.json
 
 # Local credentials & sessions (never commit these)
-/.llmor/
+# Unrooted so nested project dirs (e.g. example/.llmor/) are covered too.
 .llmor/
 .env
+
+# NOTE: llmor.lock is deliberately NOT ignored. It binds app declarations to the
+# numeric ids they own, so it has to be committed for a manifest to mean the same
+# apps on another machine or in CI.
 
 # OS / editor noise
 .DS_Store

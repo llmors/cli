@@ -19,13 +19,20 @@ interface SyncOutcome
     public const UPDATED = 'updated';
     public const UNCHANGED = 'unchanged';
 
+    /**
+     * The thing should exist but could not be brought into being by this run — a
+     * secret with no value available here. Not an error (someone else may hold the
+     * value), but never something to count as unchanged either.
+     */
+    public const MISSING = 'missing';
+
     /** The kind of declaration this outcome is about ('function', 'app'). */
     public function kind(): string;
 
     /** The declaration name, as written in the manifest. */
     public function subject(): string;
 
-    /** One of {@see CREATED}, {@see UPDATED}, {@see UNCHANGED}. */
+    /** One of {@see CREATED}, {@see UPDATED}, {@see UNCHANGED}, {@see MISSING}. */
     public function action(): string;
 
     /** A compact, kind-specific summary of what changed, e.g. `+2 ~1 -0 =3`. */

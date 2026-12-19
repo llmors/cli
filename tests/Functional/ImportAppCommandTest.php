@@ -333,6 +333,26 @@ final class ImportAppCommandTest extends TestCase
         self::assertStringContainsString('[greeter] = {}', $manifest);
     }
 
+    public function testCredentialLookingFunctionConfigIsNotEchoedAndIsFlagged(): void
+    {
+        $record = $this->remoteApp();
+        $record['functions'] = ['data' => [
+            ['id' => 7, 'function_key' => 'bn_browser', 'config' => ['access_token' => 'leaky-token-1234', 'base_url' => 'https://bn.test']],
+        ]];
+
+        $tester = $this->importer($this->api([], $record));
+        self::assertSame(0, $tester->execute(['id' => '17']), $tester->getDisplay());
+
+        $display = $tester->getDisplay();
+        self::assertStringNotContainsString('leaky-token-1234', $display, 'Scrollback and CI logs are where a printed token ends up.');
+        self::assertStringContainsString('bn_browser → access_token', $display);
+        self::assertStringContainsString('`: Secret`', $display);
+
+        $json = $this->importer($this->api([], $record));
+        self::assertSame(0, $json->execute(['id' => '17', '--dry-run' => true, '--json' => true, '--as' => 'support_bot_2']), $json->getDisplay());
+        self::assertStringNotContainsString('leaky-token-1234', $json->getDisplay());
+    }
+
     public function testAnAppWithNoLinksOmitsTheFunctionsBlock(): void
     {
         $record = $this->remoteApp();

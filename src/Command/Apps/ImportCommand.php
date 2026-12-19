@@ -328,9 +328,15 @@ final class ImportCommand extends AbstractManifestCommand
         }
 
         $io->newLine();
-        // Raw, because a prompt full of `<tag>`-ish text would otherwise be eaten by
-        // the output formatter.
-        $output->writeln($plan->written->scsc, OutputInterface::OUTPUT_RAW);
+        if ($plan->isDisplayable()) {
+            // Raw, because a prompt full of `<tag>`-ish text would otherwise be eaten by
+            // the output formatter.
+            $output->writeln($plan->written->scsc, OutputInterface::OUTPUT_RAW);
+        } else {
+            // Not echoed: scrollback, screen shares and CI logs are where a token
+            // printed "just this once" ends up.
+            $io->meta(\sprintf('Declaration not shown: it carries function config that looks like a credential (%s).', \implode(', ', $plan->credentialPaths())));
+        }
         $io->newLine();
 
         $verb = $dryRun ? 'Would import' : 'Imported';
@@ -340,6 +346,15 @@ final class ImportCommand extends AbstractManifestCommand
 
         foreach ([...$plan->warnings, ...$plan->written->notes] as $warning) {
             $io->warning($warning);
+        }
+
+        if (!$plan->isDisplayable()) {
+            $io->warning(\sprintf(
+                '%s %s imported into the manifest as plain config, which is stored and returned in plaintext — and the manifest is meant to be committed. Move %s into a `: Secret` the function reads with `secret(\'NAME\')`, then drop it from [functions].',
+                \implode(', ', $plan->credentialPaths()),
+                1 === \count($plan->credentialPaths()) ? 'was' : 'were',
+                1 === \count($plan->credentialPaths()) ? 'it' : 'them',
+            ));
         }
 
         if ([] !== $plan->skipped) {

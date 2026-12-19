@@ -115,6 +115,7 @@ final class ConfigResolver
             // The session lives in the most-specific directory: the project's
             // `.llmor` when present, otherwise the user's `~/.llmor`.
             directory: $projectDir ?? $homeDir,
+            values: $values,
         );
     }
 

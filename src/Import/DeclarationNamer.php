@@ -33,6 +33,14 @@ final class DeclarationNamer
             $this->taken[$app->declaration] = 'app';
         }
 
+        foreach ($manifest->secrets as $secret) {
+            $this->taken[$secret->declaration] = 'secret';
+        }
+
+        foreach ($manifest->clients as $client) {
+            $this->taken[$client->declaration] = 'client';
+        }
+
         // The settings block holds a name in the same namespace, so importing over it
         // has to be refused with advice rather than by the parse check in AppImporter.
         if ('' !== $manifest->config->declaration) {

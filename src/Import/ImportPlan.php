@@ -6,6 +6,7 @@ namespace Llmor\Cli\Import;
 
 use Llmor\Cli\Manifest\AppDefinition;
 use Llmor\Cli\Manifest\Writer\WrittenDeclaration;
+use stdClass;
 
 /**
  * Everything an import would do, decided before anything is written.
@@ -15,6 +16,9 @@ use Llmor\Cli\Manifest\Writer\WrittenDeclaration;
  */
 final class ImportPlan
 {
+    /** Config keys that almost always hold a credential. */
+    private const CREDENTIAL_KEY = '/token|secret|passw|api_?key|credential|private_?key|auth/i';
+
     /**
      * @param list<string> $warnings what the manifest will not carry, and why
      * @param list<string> $skipped  console-managed fields this app has set
@@ -37,6 +41,62 @@ final class ImportPlan
     }
 
     /**
+     * Function config values that look like credentials, as `function → key` paths.
+     *
+     * An installed function's config is stored and returned in plaintext, so whatever a
+     * console user pasted there comes back verbatim — and an import would write it into
+     * a manifest that is meant to be committed. Naming the paths is the useful part; the
+     * fix (a `: Secret` the function reads with `secret()`) is the function's to make.
+     *
+     * @return list<string>
+     */
+    public function credentialPaths(): array
+    {
+        $paths = [];
+        foreach ($this->definition->functions ?? [] as $link) {
+            foreach (self::keyPaths($link->config, $link->name) as $path => $key) {
+                if (1 === \preg_match(self::CREDENTIAL_KEY, $key)) {
+                    $paths[] = $path;
+                }
+            }
+        }
+
+        return $paths;
+    }
+
+    /**
+     * Whether the declaration text may be shown — not when it carries a credential.
+     */
+    public function isDisplayable(): bool
+    {
+        return [] === $this->credentialPaths();
+    }
+
+    /**
+     * @return array<string, string> dotted path => the key it ends in
+     */
+    private static function keyPaths(mixed $value, string $prefix): array
+    {
+        $paths = [];
+        if ($value instanceof stdClass) {
+            $value = \get_object_vars($value);
+        }
+        if (!\is_array($value)) {
+            return [];
+        }
+
+        foreach ($value as $key => $child) {
+            $path = $prefix.' → '.$key;
+            if (\is_string($key)) {
+                $paths[$path] = $key;
+            }
+            $paths += self::keyPaths($child, $path);
+        }
+
+        return $paths;
+    }
+
+    /**
      * @return array<string, mixed>
      */
     public function toArray(): array
@@ -53,7 +113,10 @@ final class ImportPlan
             'manifest' => $this->manifestPath,
             'manifest_created' => !$this->manifestExists,
             'lock' => $this->lockPath,
-            'declaration_scsc' => $this->written->scsc,
+            // Withheld, like on the terminal, when it carries what looks like a credential:
+            // JSON output ends up in CI logs.
+            'declaration_scsc' => $this->isDisplayable() ? $this->written->scsc : null,
+            'credential_paths' => $this->credentialPaths(),
             'files' => $files,
             'parameters' => $this->definition->parameterCount(),
             'functions' => \count($this->definition->functions ?? []),

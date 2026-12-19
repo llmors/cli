@@ -7,6 +7,9 @@ namespace Llmor\Cli\Manifest;
 /**
  * The parsed result of an `llmor.scsc` manifest: the declarations it contains, in
  * source order, the project's own settings, plus the absolute path it was read from.
+ *
+ * Secrets and clients come last in the constructor only because they were added last;
+ * they are declarations like any other and share the one declaration namespace.
  */
 final class Manifest
 {
@@ -20,12 +23,16 @@ final class Manifest
      *                                            `: Config` block, which is the common
      *                                            case — the defaults stand in, so
      *                                            callers never branch on it
+     * @param list<SecretDefinition>   $secrets
+     * @param list<ClientDefinition>   $clients
      */
     public function __construct(
         public readonly string $path,
         public readonly array $functions,
         public readonly array $apps = [],
         ?ConfigDefinition $config = null,
+        public readonly array $secrets = [],
+        public readonly array $clients = [],
     ) {
         $this->config = $config ?? new ConfigDefinition();
     }
@@ -46,6 +53,28 @@ final class Manifest
         foreach ($this->apps as $app) {
             if ($app->declaration === $declaration) {
                 return $app;
+            }
+        }
+
+        return null;
+    }
+
+    public function getSecret(string $declaration): ?SecretDefinition
+    {
+        foreach ($this->secrets as $secret) {
+            if ($secret->declaration === $declaration) {
+                return $secret;
+            }
+        }
+
+        return null;
+    }
+
+    public function getClient(string $declaration): ?ClientDefinition
+    {
+        foreach ($this->clients as $client) {
+            if ($client->declaration === $declaration) {
+                return $client;
             }
         }
 

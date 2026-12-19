@@ -17,6 +17,8 @@ final class SyncError
     public const SCOPE_FUNCTION = 'function';
     public const SCOPE_APP = 'app';
     public const SCOPE_SUBAGENT = 'subagent';
+    public const SCOPE_SECRET = 'secret';
+    public const SCOPE_CLIENT = 'client';
     public const SCOPE_LOCK = 'lock';
     public const SCOPE_FILE = 'file';
     public const SCOPE_INPUT = 'input';
