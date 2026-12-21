@@ -57,7 +57,7 @@ final class SecretsRotateCommand extends AbstractSecretsCommand
                 if (!$input->isInteractive()) {
                     throw new ManifestException('Rotating replaces the live value; pass --yes to do it non-interactively.');
                 }
-                if (!$io->confirm(\sprintf('Replace the value of %s with a new one from %s?', $secret->name, $secret->source->describe()), false)) {
+                if (!$io->confirm(\sprintf('Replace the value of %s with a new one from %s?', $secret->name, OutputStyle::literal($secret->source->describe())), false)) {
                     $io->note('Nothing changed.');
 
                     return Command::SUCCESS;
@@ -69,15 +69,15 @@ final class SecretsRotateCommand extends AbstractSecretsCommand
 
             $value = $this->resolver($input, $io)->resolve($secret);
             if (null === $value) {
-                throw new SecretValueException(\sprintf('The source of %s (%s) gave no value — nothing changed.', $secret->name, $secret->source->describe()));
+                throw new SecretValueException(\sprintf('The source of %s (%s) gave no value — nothing changed.', $secret->name, OutputStyle::literal($secret->source->describe())));
             }
 
             if (null === $existing) {
                 $api->create($secret->name, $secret->description, $value);
-                $io->success(\sprintf('Created %s from %s.', $secret->name, $secret->source->describe()));
+                $io->success(\sprintf('Created %s from %s.', $secret->name, OutputStyle::literal($secret->source->describe())));
             } else {
                 $api->update($existing->id, $existing->description !== $secret->description ? $secret->description : null, $value);
-                $io->success(\sprintf('Rotated %s (#%d) from %s.', $secret->name, $existing->id, $secret->source->describe()));
+                $io->success(\sprintf('Rotated %s (#%d) from %s.', $secret->name, $existing->id, OutputStyle::literal($secret->source->describe())));
             }
         } catch (AuthenticationException $e) {
             $io->error($e->getMessage());

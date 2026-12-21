@@ -58,6 +58,12 @@ final class SecretSynchronizer
             return $result;
         }
 
+        // An [exec] source is a command from a committed file: `sync` is the command people
+        // run on any checkout, so it never runs one. `secrets:rotate` shows it and asks first.
+        if (SecretSourceSpec::EXEC === $secret->source?->kind) {
+            return $this->needsRotate($secret, $result);
+        }
+
         if ($dryRun) {
             return $this->plannedCreate($secret, $result);
         }
@@ -90,6 +96,19 @@ final class SecretSynchronizer
 
         $result->secretAction = SecretSyncResult::CREATED;
         $result->valueSource = $source->describe();
+
+        return $result;
+    }
+
+    private function needsRotate(SecretDefinition $secret, SecretSyncResult $result): SecretSyncResult
+    {
+        $result->secretAction = SecretSyncResult::MISSING;
+        $result->warnings[] = \sprintf(
+            '%s does not exist on the vendor. Its source runs a command, which sync never does — create it with `llmor secrets:rotate %s` (shows the command and asks first) or `llmor secrets:set %s`.',
+            $secret->name,
+            $secret->declaration,
+            $secret->declaration,
+        );
 
         return $result;
     }

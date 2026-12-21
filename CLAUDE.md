@@ -366,8 +366,12 @@ credential belongs here and link config should carry at most a secret's *name*.
   `LlmorClient` treats as an expired session and signs in again. Missing remotely → created
   from `[source]`; no value available → `missing` (its own `SyncOutcome` action, a warning, not
   a failure). Existing → only `description` is reconciled; the value is never compared (it
-  can't be read) and never sent. A dry run never resolves a value (an `[exec]` source may mint
-  something). After the functions pass, every name in a synced function's `secret_schema`
+  can't be read) and never sent. A dry run never resolves a value. **`sync` never runs an
+  `[exec]` source** — it is a command from a committed file, and `sync` is what people run on
+  any checkout — so such a secret is `missing` and points at `secrets:rotate`, which shows the
+  command and asks. `[env]` may not name a `LLMOR_*` variable (the CLI's own settings,
+  `LLMOR_SECRET` included). Anything a user approves (a sink, a source) is printed through
+  `OutputStyle::literal()`, so formatter tags and escape bytes can't hide part of it. After the functions pass, every name in a synced function's `secret_schema`
   the vendor lacks is a warning (one functions-list call).
 - `[value]` in a `: Secret` is a parse error on purpose. `secrets:set` reads from a hidden
   prompt or stdin (`--stdin`), never argv; `secrets:rotate` re-reads the `[source]`.

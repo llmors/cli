@@ -158,9 +158,9 @@ abstract class AbstractClientsCommand extends AbstractManifestCommand
 
         $io->writeln('<accent>New tokens and where they go:</accent>');
         foreach ($deliveries as $change) {
-            $io->writeln(\sprintf('  %s → %s  <muted>%s %s</muted>', $change->declaration, $change->key, $change->action, $change->clientName));
+            $io->writeln(\sprintf('  %s → %s  <muted>%s %s</muted>', $change->declaration, $change->key, $change->action, OutputStyle::literal($change->clientName)));
             foreach ($change->plannedDeliveries as $line) {
-                $io->writeln(\sprintf('    <muted>↳</muted> %s', $line));
+                $io->writeln(\sprintf('    <muted>↳</muted> %s', OutputStyle::literal($line)));
             }
         }
         $io->newLine();
@@ -208,7 +208,7 @@ abstract class AbstractClientsCommand extends AbstractManifestCommand
                 $tag,
                 \implode(' · ', \array_filter([
                     null !== $change->clientId ? '#'.$change->clientId : null,
-                    '' !== $change->clientName ? $change->clientName : null,
+                    '' !== $change->clientName ? OutputStyle::literal($change->clientName) : null,
                     $change->app,
                     [] !== $change->delivered ? 'delivered: '.\implode(', ', $change->delivered) : null,
                 ])),
@@ -216,14 +216,14 @@ abstract class AbstractClientsCommand extends AbstractManifestCommand
 
             foreach ($change->plannedDeliveries as $line) {
                 if ($dryRun) {
-                    $io->writeln(\sprintf('  <muted>↳ would %s</muted>', $line));
+                    $io->writeln(\sprintf('  <muted>↳ would %s</muted>', OutputStyle::literal($line)));
                 }
             }
             foreach ($change->notes as $note) {
-                $io->writeln(\sprintf('  <muted>↳</muted> %s', $note));
+                $io->writeln(\sprintf('  <muted>↳</muted> %s', OutputStyle::literal($note)));
             }
             if (null !== $change->error) {
-                $io->writeln(\sprintf('  <bad>↳ %s</bad>', $change->error));
+                $io->writeln(\sprintf('  <bad>↳ %s</bad>', OutputStyle::literal($change->error)));
             }
         }
 

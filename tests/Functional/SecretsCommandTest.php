@@ -85,6 +85,28 @@ final class SecretsCommandTest extends TestCase
         self::assertStringContainsString('llmor secrets:set bn_token', $tester->getDisplay());
     }
 
+    public function testSyncNeverRunsAnExecSource(): void
+    {
+        $marker = $this->projectDir.'/ran';
+        $this->writeProjectFile('llmor.scsc', <<<SCSC
+            bn_token: Secret {
+              [name]   = 'BN_MANAGER_TOKEN'
+              [source] = { [exec] = 'touch {$marker}; echo minted-value-0123456789' }
+            }
+            SCSC);
+
+        foreach ([[], ['--dry-run' => true]] as $options) {
+            $api = $this->api();
+            $tester = $this->sync($api, []);
+
+            self::assertSame(0, $tester->execute($options), $tester->getDisplay());
+            self::assertFileDoesNotExist($marker, 'sync must not run a command from the manifest.');
+            self::assertSame([], $api->writes());
+            self::assertStringContainsString('missing', $tester->getDisplay());
+            self::assertStringContainsString('llmor secrets:rotate bn_token', $tester->getDisplay());
+        }
+    }
+
     public function testDryRunWritesNothing(): void
     {
         $api = $this->api();

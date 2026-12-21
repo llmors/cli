@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Llmor\Cli\Console;
 
+use Symfony\Component\Console\Formatter\OutputFormatter;
 use Symfony\Component\Console\Formatter\OutputFormatterStyle;
 use Symfony\Component\Console\Helper\QuestionHelper;
 use Symfony\Component\Console\Helper\Table;
@@ -47,6 +48,23 @@ final class OutputStyle extends SymfonyStyle
         // from glyphs and layout instead of a dim color.
         $formatter->setStyle('muted', new OutputFormatterStyle());
         $formatter->setStyle('accent', new OutputFormatterStyle('cyan'));
+    }
+
+    /**
+     * Text from a manifest or the server, made to print exactly as written: formatter tags
+     * are escaped and control bytes (ESC, CR, C1 …) are shown as `\xNN`. Use it wherever
+     * the user is asked to approve what the text says — a command must not be able to hide
+     * part of itself behind `<options=conceal>` or a raw escape sequence.
+     */
+    public static function literal(string $text): string
+    {
+        $visible = (string) \preg_replace_callback(
+            '/[\x00-\x1F\x7F]|\xC2[\x80-\x9F]/',
+            static fn (array $m): string => '\\x'.\strtoupper(\bin2hex($m[0])),
+            $text,
+        );
+
+        return OutputFormatter::escape($visible);
     }
 
     /**

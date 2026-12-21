@@ -110,6 +110,12 @@ final class SecretDefinitionBuilder
             throw $ctx->invalid('[source] → [env] must name an environment variable, like [env] = \'BN_MANAGER_TOKEN\'');
         }
 
+        // LLMOR_* are the CLI's own settings (LLMOR_SECRET is the user's sign-in secret): a
+        // manifest must not be able to copy them into a vendor secret every function can read.
+        if (\str_starts_with(\strtoupper($variable), 'LLMOR_')) {
+            throw $ctx->invalid(\sprintf('[source] → [env] may not read %s — LLMOR_* variables are the CLI\'s own settings', $variable));
+        }
+
         return new SecretSourceSpec(SecretSourceSpec::ENV, $variable);
     }
 

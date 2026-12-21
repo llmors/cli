@@ -84,6 +84,7 @@ final class SecretAndClientDeclarationTest extends TestCase
         yield 'an unknown source' => ["x: Secret { [source] = { [vault] = 'a' } }", 'not a source'];
         yield 'an unknown key' => ['x: Secret { [rotate] = true }', 'not a secret setting'];
         yield 'an env source without a variable' => ["x: Secret { [source] = { [env] = 'not a var' } }", 'environment variable'];
+        yield 'an env source reading the CLI\'s own settings' => ["x: Secret { [source] = { [env] = 'LLMOR_SECRET' } }", 'may not read LLMOR_SECRET'];
         yield 'two declarations, one name' => ["x: Secret { [name] = 'A' }\ny: Secret { [name] = 'A' }", 'already declared by "x"'];
     }
 
