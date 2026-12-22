@@ -38,7 +38,8 @@ final class ExecSink implements TokenSink
         try {
             $this->runner->run($context->expand($this->command), $this->cwd, $token->reveal()."\n");
         } catch (CommandFailedException $e) {
-            throw new DeliveryException($e->getMessage(), 0, $e);
+            // The message quotes the command's stderr, which may echo what it was given.
+            throw new DeliveryException(\str_replace($token->reveal(), '****', $e->getMessage()));
         }
     }
 }

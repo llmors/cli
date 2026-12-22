@@ -80,7 +80,7 @@ abstract class AbstractSecretsCommand extends AbstractManifestCommand
             return SecretValueResolver::validate($secret, false === $value ? '' : $value);
         }
 
-        $value = $io->askHidden(\sprintf('Value for %s%s', $secret->name, '' !== $secret->description ? ' — '.$secret->description : ''));
+        $value = $io->askHidden(\sprintf('Value for %s%s', $secret->name, '' !== $secret->description ? ' — '.OutputStyle::literal($secret->description) : ''));
 
         return SecretValueResolver::validate($secret, \is_string($value) ? $value : '');
     }

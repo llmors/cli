@@ -16,7 +16,7 @@ use Stringable;
 final class ClientToken implements Stringable
 {
     /** What llmor generates: 32 random alphanumerics. Anything else is refused. */
-    public const PATTERN = '/^[A-Za-z0-9_-]{16,256}$/';
+    public const PATTERN = '/^[A-Za-z0-9_-]{16,256}$/D';
 
     private function __construct(private readonly string $value)
     {

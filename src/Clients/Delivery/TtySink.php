@@ -29,15 +29,23 @@ final class TtySink implements TokenSink
 
     public function describe(DeliveryContext $context): string
     {
+        $this->assertTerminal();
+
         return 'show it once on this terminal';
     }
 
     public function deliver(DeliveryContext $context, ClientToken $token): void
     {
-        if (null === $this->show) {
-            throw new DeliveryException('No [deliver] is declared and this is not an interactive terminal, so the token could not be handed to anyone.');
-        }
+        ($this->assertTerminal())($context, $token);
+    }
 
-        ($this->show)($context, $token);
+    /**
+     * @return Closure(DeliveryContext, ClientToken): void
+     *
+     * @throws DeliveryException
+     */
+    private function assertTerminal(): Closure
+    {
+        return $this->show ?? throw new DeliveryException('No [deliver] is declared and this is not an interactive terminal, so the token could not be handed to anyone.');
     }
 }

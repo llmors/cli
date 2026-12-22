@@ -106,7 +106,7 @@ final class SecretDefinitionBuilder
     private function envSource(?BaseNode $settings, DeclarationContext $ctx): SecretSourceSpec
     {
         $variable = MetadataValueReader::asString($settings);
-        if (null === $variable || 1 !== \preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/', $variable)) {
+        if (null === $variable || 1 !== \preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/D', $variable)) {
             throw $ctx->invalid('[source] → [env] must name an environment variable, like [env] = \'BN_MANAGER_TOKEN\'');
         }
 

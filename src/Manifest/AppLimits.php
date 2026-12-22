@@ -21,8 +21,8 @@ final class AppLimits
     public const MAX_DESCRIPTION_LENGTH = 4096;
 
     /** Sub-agent fields. */
-    public const ALIAS_PATTERN = '/^[a-z][a-z0-9_]{1,31}$/';
-    public const TOOL_NAME_PATTERN = '/^[a-zA-Z0-9_-]{1,64}$/';
+    public const ALIAS_PATTERN = '/^[a-z][a-z0-9_]{1,31}$/D';
+    public const TOOL_NAME_PATTERN = '/^[a-zA-Z0-9_-]{1,64}$/D';
     public const MAX_SUBAGENT_DESCRIPTION = 512;
     public const MAX_TOOL_DESCRIPTION = 1024;
 }

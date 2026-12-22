@@ -68,14 +68,14 @@ final class SecretsDeleteCommand extends AbstractSecretsCommand
                 $io->note(\sprintf('"%s" is still declared in the manifest, so the next sync will create it again if its source has a value.', $secret->declaration));
             }
         } catch (AuthenticationException $e) {
-            $io->error($e->getMessage());
+            $io->error(OutputStyle::literalLines($e->getMessage()));
             $io->hint('Deleting secrets needs the vendor:secrets:manage permission on this vendor.');
 
             return Command::FAILURE;
         } catch (ApiException $e) {
             return $this->renderApiError($io, $e);
         } catch (ManifestException|SyncException $e) {
-            $io->error($e->getMessage());
+            $io->error(OutputStyle::literalLines($e->getMessage()));
 
             return Command::FAILURE;
         }

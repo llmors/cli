@@ -131,15 +131,15 @@ abstract class AbstractManifestCommand extends AbstractVendorCommand
             $io->writeln(\sprintf(
                 '%s %s  <%s>%s</%s>  <muted>%s</muted>',
                 $glyph,
-                $result->subject(),
+                OutputStyle::literal($result->subject()),
                 $tag,
                 $result->action(),
                 $tag,
-                $result->detail(),
+                OutputStyle::literal($result->detail()),
             ));
 
             foreach ($result->detailLines() as $line) {
-                $io->writeln(\sprintf('  <muted>↳</muted> %s', $line));
+                $io->writeln(\sprintf('  <muted>↳</muted> %s', OutputStyle::literal($line)));
             }
         }
 
@@ -147,7 +147,7 @@ abstract class AbstractManifestCommand extends AbstractVendorCommand
         if ([] !== $warnings) {
             $io->newLine();
             foreach ($warnings as $warning) {
-                $io->warning(\sprintf('%s: %s', $warning['subject'], $warning['message']));
+                $io->warning(\sprintf('%s: %s', OutputStyle::literal($warning['subject']), OutputStyle::literalLines($warning['message'])));
             }
         }
 
@@ -167,14 +167,14 @@ abstract class AbstractManifestCommand extends AbstractVendorCommand
      */
     protected function renderSyncError(OutputStyle $io, SyncError $error): void
     {
-        $io->writeln(\sprintf('<bad>✗ %s</bad> — %s', $error->subjectLabel(), $error->summary));
+        $io->writeln(\sprintf('<bad>✗ %s</bad> — %s', OutputStyle::literal($error->subjectLabel()), OutputStyle::literalLines($error->summary)));
 
         foreach ($error->fields as $field => $messages) {
-            $io->writeln(\sprintf('  <accent>%s</accent>  %s', ValidationErrorFormatter::label((string) $field), \implode('; ', $messages)));
+            $io->writeln(\sprintf('  <accent>%s</accent>  %s', OutputStyle::literal(ValidationErrorFormatter::label((string) $field)), OutputStyle::literalLines(\implode('; ', $messages))));
         }
 
         if (null !== $error->hint) {
-            $io->hint($error->hint);
+            $io->hint(OutputStyle::literalLines($error->hint));
         }
         $io->newLine();
     }

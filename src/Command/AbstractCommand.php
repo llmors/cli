@@ -23,12 +23,12 @@ abstract class AbstractCommand extends Command
      */
     protected function renderApiError(OutputStyle $io, ApiException $e): int
     {
-        $io->error($e->getMessage());
+        $io->error(OutputStyle::literalLines($e->getMessage()));
 
         if ($e instanceof ValidationException) {
             $pairs = [];
             foreach (ValidationErrorFormatter::clean($e->errors()) as $field => $messages) {
-                $pairs[ValidationErrorFormatter::label($field)] = \implode('; ', $messages);
+                $pairs[ValidationErrorFormatter::label($field)] = OutputStyle::literalLines(\implode('; ', $messages));
             }
             if ([] !== $pairs) {
                 $io->kv($pairs);

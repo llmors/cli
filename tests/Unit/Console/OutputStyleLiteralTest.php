@@ -29,6 +29,24 @@ final class OutputStyleLiteralTest extends TestCase
         self::assertDoesNotMatchRegularExpression('/[\x00-\x1F\x7F]/', $rendered);
     }
 
+    public function testInvisibleAndReorderingCharactersAreShown(): void
+    {
+        self::assertSame('a\\u{202E}b\\u{200B}c\\u{2066}d — ü', $this->render("a\u{202E}b\u{200B}c\u{2066}d — ü"));
+        self::assertSame('a\\xFFb', $this->render("a\xFFb"), 'Invalid UTF-8 is shown too, never dropped.');
+    }
+
+    public function testBackslashesSurvive(): void
+    {
+        foreach (['a \\<b', 'a \\\\<b\\>', 'C:\\dir\\', '\\<options=conceal>x'] as $text) {
+            self::assertSame($text, $this->render($text));
+        }
+    }
+
+    private function render(string $text): string
+    {
+        return (string) \preg_replace('/\e\[[0-9;]*m/', '', (string) (new OutputFormatter(true))->format('<fg=red>'.OutputStyle::literal($text).'</>'));
+    }
+
     public function testPlainTextIsUnchanged(): void
     {
         self::assertSame('run `bin/secrets set prod/pjas llmor.autopilot -` in ../ops', (new OutputFormatter(true))->format(OutputStyle::literal('run `bin/secrets set prod/pjas llmor.autopilot -` in ../ops')));

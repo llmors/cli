@@ -13,7 +13,7 @@ namespace Llmor\Cli\Clients\Delivery;
 final class DeliveryContext
 {
     /** What a substituted value may contain: no quotes, spaces, `$` or shell syntax. */
-    private const SAFE = '/^[A-Za-z0-9_.-]+$/';
+    private const SAFE = '/^[A-Za-z0-9_.-]+$/D';
 
     /**
      * @param string $key         the consumer's name for the token

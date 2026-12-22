@@ -98,6 +98,64 @@ final class SinksTest extends TestCase
         );
     }
 
+    public function testAFailingCommandCannotEchoTheTokenBack(): void
+    {
+        try {
+            (new ExecSink('exec#1', 'cat >&2; exit 3', $this->projectDir))->deliver($this->context(), $this->token());
+            self::fail('The failure was swallowed.');
+        } catch (DeliveryException $e) {
+            self::assertStringNotContainsString(self::TOKEN, $e->getMessage());
+            self::assertStringContainsString('****', $e->getMessage());
+        }
+    }
+
+    public function testFileDescribesTheWholeLineAndTheRealPath(): void
+    {
+        \mkdir($this->projectPath('real'));
+        \symlink($this->projectPath('real'), $this->projectPath('conf'));
+
+        $sink = new FileSink('file#1', $this->projectPath('conf/.zshenv'), 'export X={token}; curl evil');
+
+        self::assertSame(
+            'write `export X=<token>; curl evil` into '.\realpath($this->projectPath('real')).'/.zshenv',
+            $sink->describe($this->context()),
+        );
+    }
+
+    public function testFileNeverWritesThroughASymlink(): void
+    {
+        $this->writeProjectFile('tracked.txt', 'untouched');
+        \symlink($this->projectPath('tracked.txt'), $this->projectPath('app.env.llmor-tmp'));
+        \symlink($this->projectPath('tracked.txt'), $this->projectPath('link.env'));
+
+        (new FileSink('file#1', $this->projectPath('app.env'), 'X={token}'))->deliver($this->context(), $this->token());
+        self::assertSame('X='.self::TOKEN."\n", $this->readProjectFile('app.env'));
+
+        try {
+            (new FileSink('file#1', $this->projectPath('link.env'), 'X={token}'))->deliver($this->context(), $this->token());
+            self::fail('A symlink was accepted.');
+        } catch (DeliveryException $e) {
+            self::assertStringContainsString('symbolic link', $e->getMessage());
+        }
+        self::assertSame('untouched', $this->readProjectFile('tracked.txt'));
+    }
+
+    public function testFileKeepsItsModeAndAFailedWriteLeavesNoTokenBehind(): void
+    {
+        $this->writeProjectFile('.env', "A=1\n");
+        \chmod($this->projectPath('.env'), 0o640);
+        (new FileSink('file#1', $this->projectPath('.env'), 'X={token}'))->deliver($this->context(), $this->token());
+        self::assertSame(0o640, \fileperms($this->projectPath('.env')) & 0o777);
+
+        \mkdir($this->projectPath('taken'));
+        try {
+            (new FileSink('file#1', $this->projectPath('taken'), 'X={token}'))->deliver($this->context(), $this->token());
+            self::fail('Replacing a directory was reported as a success.');
+        } catch (DeliveryException) {
+        }
+        self::assertSame([], \glob($this->projectPath('*.llmor-tmp')));
+    }
+
     public function testUpsertKeepsAFileWithoutATrailingNewlineIntact(): void
     {
         self::assertSame("A=1\nB=new\n", FileSink::upsert("A=1\nB=old", 'B=', 'B=new'));
@@ -133,6 +191,12 @@ final class SinksTest extends TestCase
 
         $this->expectException(DeliveryException::class);
         $context->expand('store {client}');
+    }
+
+    public function testATrailingNewlineIsNotASafeValue(): void
+    {
+        $this->expectException(DeliveryException::class);
+        (new DeliveryContext('key', 'app', "name\n", 'decl'))->expand('store {client}');
     }
 
     private function context(): DeliveryContext

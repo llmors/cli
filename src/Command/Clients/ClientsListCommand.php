@@ -49,7 +49,7 @@ final class ClientsListCommand extends AbstractClientsCommand
             $lock = $this->lockFile($manifest, true);
             $manager = new ClientManager($api, $lock, $this->vendorKey(), $manifest, new SinkFactory());
         } catch (ManifestException|SyncException $e) {
-            $io->error($e->getMessage());
+            $io->error(OutputStyle::literalLines($e->getMessage()));
 
             return Command::FAILURE;
         } catch (ApiException $e) {

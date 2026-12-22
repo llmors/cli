@@ -20,7 +20,7 @@ namespace Llmor\Cli\Manifest;
 final class SecretDefinition
 {
     /** The server's rule for a secret name (`VendorSecret::NAME_PATTERN`). */
-    public const NAME_PATTERN = '/^[A-Z][A-Z0-9_]{0,63}$/';
+    public const NAME_PATTERN = '/^[A-Z][A-Z0-9_]{0,63}$/D';
 
     /** The server's limit on a description. */
     public const MAX_DESCRIPTION_LENGTH = 1024;

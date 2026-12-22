@@ -189,6 +189,93 @@ final class ClientsCommandTest extends TestCase
         self::assertStringContainsString('may not manage the clients of app #17', $tester->getDisplay());
     }
 
+    public function testADeliveryThatCannotBePlannedNeverRunsUnapproved(): void
+    {
+        // file#1 needs {client}, whose value is unsafe; exec#1 could run — and must not.
+        $this->writeProjectFile('llmor.scsc', \str_replace('LLMOR_TOKEN_{KEY}={token}', '{client}={token}', $this->manifest()));
+        $this->clients[17] = [$this->record(713, 17, 'My client')];
+        $this->lock()->recordClient('acme-co', 'pjas_stage', 'support', 713, 17, 'My client');
+
+        foreach ([[], ['--yes' => true]] as $options) {
+            $api = $this->api();
+            $tester = $this->tester(new ClientsRotateCommand(TestClient::forApi($api, $this->projectDir), TestClient::VENDOR_KEY, $this->projectDir));
+
+            self::assertSame(1, $tester->execute(['--now' => true, '--key' => ['support'], ...$options], ['interactive' => false]));
+            self::assertSame([], $api->writes(), 'The live token survives.');
+            self::assertFileDoesNotExist($this->projectPath('delivered.txt'));
+            self::assertStringContainsString('Refusing to substitute {client}', $tester->getDisplay());
+        }
+    }
+
+    public function testADeliveryWhosePlanFailedIsNotRunWhenTheRealPassWouldSucceed(): void
+    {
+        $calls = 0;
+        $api = (new FakeLlmorApi())
+            ->on('GET', '#/v1/vendors$#', static fn (): array => [200, ['data' => [['id' => 42, 'key' => 'acme-co']]]])
+            ->on('GET', '#/apps/17/clients$#', static function () use (&$calls): array {
+                return 1 === ++$calls ? [500, ['message' => 'hiccup']] : [200, ['data' => [], 'meta' => ['total_count' => 0]]];
+            });
+        $this->route($api);
+
+        $tester = $this->tester(new ClientsSyncCommand(TestClient::forApi($api, $this->projectDir), TestClient::VENDOR_KEY, $this->projectDir));
+        self::assertSame(1, $tester->execute(['--key' => ['support']], ['interactive' => false]));
+
+        self::assertGreaterThan(1, $calls);
+        self::assertSame([], $api->writes());
+        self::assertStringContainsString('not the one that was planned', $tester->getDisplay());
+    }
+
+    public function testATokenIsOnlyShownOnARealTerminal(): void
+    {
+        $this->writeProjectFile('llmor.scsc', "support_bot: App { [app_type] = 'llmor/generic' }\npjas_stage: Client { [name] = 'pjas-stage' [apps] = { [support] = support_bot } }\n");
+
+        foreach ([false, true] as $terminal) {
+            $api = $this->api();
+            $command = new ClientsSyncCommand(TestClient::forApi($api, $this->projectDir), TestClient::VENDOR_KEY, $this->projectDir);
+            $command->isTerminal = static fn (): bool => $terminal;
+            $tester = $this->tester($command);
+
+            self::assertSame($terminal ? 0 : 1, $tester->execute(['--yes' => true]), $tester->getDisplay());
+            self::assertSame($terminal ? ['POST /v1/vendors/42/apps/17/clients'] : [], $api->writes(), 'Nothing is minted when nobody can receive it.');
+            self::assertSame($terminal, \str_contains($tester->getDisplay(), 'TOKEN0'));
+        }
+    }
+
+    public function testRetireRefusesAnIdTheLockFileDescribesWrongly(): void
+    {
+        $this->clients[17] = [$this->record(713, 17, 'other-prod'), $this->record(900, 17, 'new')];
+        $this->lock()->recordClient('acme-co', 'pjas_stage', 'support', 900, 17, 'new');
+        $this->lock()->addRetiring('acme-co', 'pjas_stage', ['id' => 713, 'app_id' => 17, 'name' => 'pjas-stage-2026-11', 'key' => 'support']);
+        $this->lock()->addRetiring('acme-co', 'pjas_stage', ['id' => 900, 'app_id' => 17, 'name' => 'new', 'key' => 'support']);
+
+        $api = $this->api();
+        $retire = $this->tester(new ClientsRetireCommand(TestClient::forApi($api, $this->projectDir), TestClient::VENDOR_KEY, $this->projectDir));
+
+        self::assertSame(1, $retire->execute(['--yes' => true], ['interactive' => false]));
+        self::assertSame([], $api->writes());
+        self::assertStringContainsString('#713 is named "other-prod"', $retire->getDisplay());
+        self::assertStringContainsString('#900 is the current client of', $retire->getDisplay());
+    }
+
+    public function testRetireAndRevokeNameTheClientTheServerHas(): void
+    {
+        $this->clients[17] = [$this->record(713, 17, 'old', '2026-12-17 10:00:00', 42), $this->record(900, 17, 'server-name')];
+        $this->lock()->recordClient('acme-co', 'pjas_stage', 'support', 900, 17, 'lock-name');
+        $this->lock()->addRetiring('acme-co', 'pjas_stage', ['id' => 713, 'app_id' => 17, 'name' => 'old', 'key' => 'support']);
+
+        $api = $this->api();
+        $retire = $this->tester(new ClientsRetireCommand(TestClient::forApi($api, $this->projectDir), TestClient::VENDOR_KEY, $this->projectDir));
+        $retire->setInputs(['no']);
+        self::assertSame(0, $retire->execute([]));
+        self::assertStringContainsString('#713 old  app support_bot · last used 2026-12-17 10:00:00, 42 request(s)', $retire->getDisplay());
+
+        $revoke = $this->tester(new ClientsRevokeCommand(TestClient::forApi($api, $this->projectDir), TestClient::VENDOR_KEY, $this->projectDir));
+        $revoke->setInputs(['no']);
+        self::assertSame(0, $revoke->execute(['client' => 'pjas_stage', '--key' => 'support']));
+        self::assertStringContainsString('Revoke client #900 server-name on app support_bot', $revoke->getDisplay());
+        self::assertSame([], $api->writes());
+    }
+
     public function testRevokeKillsTheTokenAndForgetsTheClient(): void
     {
         $this->clients[17] = [$this->record(713, 17, 'pjas-stage-2026-11')];
@@ -200,6 +287,28 @@ final class ClientsCommandTest extends TestCase
 
         self::assertSame(['POST /v1/vendors/42/apps/17/clients/713/rotate', 'PUT /v1/vendors/42/apps/17/clients/713'], $api->writes());
         self::assertNull($this->lock()->client('acme-co', 'pjas_stage', 'support'));
+    }
+
+    public function testARepointedKeyCanBeRevokedAndThenMintedOnTheNewApp(): void
+    {
+        $this->clients[17] = [$this->record(713, 17, 'pjas-stage-2026-11')];
+        $this->lock()->recordClient('acme-co', 'pjas_stage', 'support', 713, 17, 'pjas-stage-2026-11');
+        $this->writeProjectFile('llmor.scsc', \str_replace('[support] = support_bot', '[support] = autopilot', $this->manifest()));
+
+        $api = $this->api();
+        $sync = $this->tester(new ClientsSyncCommand(TestClient::forApi($api, $this->projectDir), TestClient::VENDOR_KEY, $this->projectDir));
+        self::assertSame(1, $sync->execute(['--key' => ['support'], '--yes' => true], ['interactive' => false]));
+        self::assertStringContainsString('clients:revoke', $sync->getDisplay());
+        self::assertSame([], $api->writes());
+
+        $revoke = $this->tester(new ClientsRevokeCommand(TestClient::forApi($api, $this->projectDir), TestClient::VENDOR_KEY, $this->projectDir));
+        self::assertSame(0, $revoke->execute(['client' => 'pjas_stage', '--key' => 'support', '--yes' => true], ['interactive' => false]), $revoke->getDisplay());
+        self::assertSame(['POST /v1/vendors/42/apps/17/clients/713/rotate', 'PUT /v1/vendors/42/apps/17/clients/713'], $api->writes(), 'The old client dies on the app it lives on.');
+
+        $api = $this->api();
+        $sync = $this->tester(new ClientsSyncCommand(TestClient::forApi($api, $this->projectDir), TestClient::VENDOR_KEY, $this->projectDir));
+        self::assertSame(0, $sync->execute(['--key' => ['support'], '--yes' => true], ['interactive' => false]), $sync->getDisplay());
+        self::assertSame(['POST /v1/vendors/42/apps/18/clients'], $api->writes());
     }
 
     public function testListShowsTheStateOfEveryKeyWithoutTokens(): void

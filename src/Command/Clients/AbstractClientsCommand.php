@@ -36,6 +36,9 @@ abstract class AbstractClientsCommand extends AbstractManifestCommand
     /** Overridable by tests so client names don't depend on the month. */
     public ?Closure $clock = null;
 
+    /** Overridable by tests; null asks whether standard input and output are a terminal. */
+    public ?Closure $isTerminal = null;
+
     protected function addSelectionArguments(bool $keyRequired = false): static
     {
         return $this
@@ -92,17 +95,25 @@ abstract class AbstractClientsCommand extends AbstractManifestCommand
         return $targets;
     }
 
-    protected function manager(Manifest $manifest, AppLockFile $lock, int $vendorId, OutputStyle $io, InputInterface $input): ClientManager
+    /**
+     * @param array<string, list<string>>|null $approved see {@see ClientManager::approvals()}
+     */
+    protected function manager(Manifest $manifest, AppLockFile $lock, int $vendorId, OutputStyle $io, InputInterface $input, ?array $approved = null): ClientManager
     {
         $json = (bool) ($input->hasOption('json') && $input->getOption('json'));
+
+        // Symfony calls a run interactive unless told `-n`, even in a pipeline — and a token
+        // shown there is a token in the CI log.
+        $terminal = null !== $this->isTerminal ? ($this->isTerminal)() : \stream_isatty(\STDIN) && \stream_isatty(\STDOUT);
 
         return new ClientManager(
             new ClientApi($this->client, $vendorId),
             $lock,
             $this->vendorKey(),
             $manifest,
-            new SinkFactory($input->isInteractive() && !$json ? self::showOnce($io) : null),
+            new SinkFactory($terminal && $input->isInteractive() && !$json ? self::showOnce($io) : null),
             $this->clock,
+            $approved,
         );
     }
 
@@ -110,7 +121,7 @@ abstract class AbstractClientsCommand extends AbstractManifestCommand
      * Run an operation dry, show and confirm what it would deliver, then run it for real.
      *
      * The dry pass uses a read-only lock and mints nothing, so declining leaves the
-     * world exactly as it was.
+     * world exactly as it was. The real pass mints only what the dry one planned.
      *
      * @param Closure(ClientManager, bool): list<ClientChange> $operation receives the
      *                                                                    manager and whether this pass is dry
@@ -131,7 +142,7 @@ abstract class AbstractClientsCommand extends AbstractManifestCommand
 
         $lock = $this->lockFile($manifest);
 
-        return $this->report($io, $operation($this->manager($manifest, $lock, $vendorId, $io, $input), false), $json, false, $lock);
+        return $this->report($io, $operation($this->manager($manifest, $lock, $vendorId, $io, $input, ClientManager::approvals($planned)), false), $json, false, $lock);
     }
 
     /**

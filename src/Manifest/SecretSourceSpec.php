@@ -37,7 +37,7 @@ final class SecretSourceSpec
     {
         return match ($this->kind) {
             self::ENV => \sprintf('env %s', $this->value),
-            self::EXEC => \sprintf('exec `%s`', $this->value),
+            self::EXEC => \sprintf('exec `%s`%s', $this->value, null === $this->cwd ? '' : ' in '.$this->cwd),
             default => 'prompt',
         };
     }

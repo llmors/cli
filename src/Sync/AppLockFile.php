@@ -212,9 +212,11 @@ final class AppLockFile
      * adoption never hands one record to two declarations (`pjas_prod` and
      * `pjas_stage` with overlapping prefixes would otherwise share a token).
      *
+     * @param bool $retiring false for only the clients that are some key's current one
+     *
      * @return array<int, string> id => "declaration → key"
      */
-    public function claimedClientIds(string $vendorKey): array
+    public function claimedClientIds(string $vendorKey, bool $retiring = true): array
     {
         $claimed = [];
         foreach (\array_keys($this->clientSections($vendorKey)) as $declaration) {
@@ -225,7 +227,7 @@ final class AppLockFile
                     $claimed[$entry['id']] = $declaration.' → '.$key;
                 }
             }
-            foreach ($this->retiring($vendorKey, $declaration) as $old) {
+            foreach ($retiring ? $this->retiring($vendorKey, $declaration) : [] as $old) {
                 $claimed[$old['id']] = $declaration.' → '.$old['key'].' (retiring)';
             }
         }

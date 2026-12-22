@@ -62,7 +62,7 @@ final class ClientsRotateCommand extends AbstractClientsCommand
                 return $changes;
             });
         } catch (ManifestException|SyncException $e) {
-            $io->error($e->getMessage());
+            $io->error(OutputStyle::literalLines($e->getMessage()));
 
             return Command::FAILURE;
         } catch (ApiException $e) {

@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Llmor\Cli\Console;
 
-use Symfony\Component\Console\Formatter\OutputFormatter;
 use Symfony\Component\Console\Formatter\OutputFormatterStyle;
 use Symfony\Component\Console\Helper\QuestionHelper;
 use Symfony\Component\Console\Helper\Table;
@@ -52,7 +51,8 @@ final class OutputStyle extends SymfonyStyle
 
     /**
      * Text from a manifest or the server, made to print exactly as written: formatter tags
-     * are escaped and control bytes (ESC, CR, C1 …) are shown as `\xNN`. Use it wherever
+     * are escaped, control bytes (ESC, CR, C1 …) are shown as `\xNN` and invisible or
+     * reordering characters (bidi overrides, zero-width …) as `\u{NNNN}`. Use it wherever
      * the user is asked to approve what the text says — a command must not be able to hide
      * part of itself behind `<options=conceal>` or a raw escape sequence.
      */
@@ -64,7 +64,29 @@ final class OutputStyle extends SymfonyStyle
             $text,
         );
 
-        return OutputFormatter::escape($visible);
+        if (\mb_check_encoding($visible, 'UTF-8')) {
+            $visible = (string) \preg_replace_callback(
+                '/[\p{Cf}\x{2028}\x{2029}]/u',
+                static fn (array $m): string => \sprintf('\\u{%04X}', \mb_ord($m[0], 'UTF-8')),
+                $visible,
+            );
+        } else {
+            $visible = (string) \preg_replace_callback('/[\x80-\xFF]/', static fn (array $m): string => '\\x'.\strtoupper(\bin2hex($m[0])), $visible);
+        }
+
+        // Symfony's own escape() leaves an already backslashed bracket alone and so loses
+        // that backslash. NUL is the formatter's spelling of a literal backslash (and none
+        // can be left in the text here), so every backslash and bracket survives.
+        return \strtr($visible, ['\\' => "\0", '<' => '\\<', '>' => '\\>']);
+    }
+
+    /**
+     * {@see literal()} for a message that may span lines, like a parse error: the line
+     * breaks stay. Not for approval prompts, where a line break could forge a new line.
+     */
+    public static function literalLines(string $text): string
+    {
+        return \implode("\n", \array_map(self::literal(...), \explode("\n", $text)));
     }
 
     /**

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Llmor\Cli\Secrets;
 
+use Closure;
 use Llmor\Cli\Manifest\SecretDefinition;
 use Llmor\Cli\Manifest\SecretSourceSpec;
 
@@ -22,12 +23,15 @@ use Llmor\Cli\Manifest\SecretSourceSpec;
 final class SecretSynchronizer
 {
     /**
-     * @param array<string, RemoteSecret> $remote name => secret, from {@see SecretApi::all()}
+     * @param array<string, RemoteSecret>      $remote     name => secret, from {@see SecretApi::all()}
+     * @param ?Closure(SecretDefinition): bool $approveEnv whether an `[env]` value may be
+     *                                                     uploaded; null when nobody can be asked
      */
     public function __construct(
         private readonly SecretApi $api,
         private readonly SecretValueResolver $values,
         private array $remote,
+        private readonly ?Closure $approveEnv = null,
     ) {
     }
 
@@ -71,6 +75,15 @@ final class SecretSynchronizer
         $value = $this->values->resolve($secret);
         if (null === $value) {
             return $this->missing($secret, $result);
+        }
+
+        // The manifest picks the variable, and any function of the vendor can read the
+        // secret: a checkout must not be able to collect the user's environment unasked.
+        if (SecretSourceSpec::ENV === $secret->source?->kind && (null === $this->approveEnv || !($this->approveEnv)($secret))) {
+            $result->secretAction = SecretSyncResult::MISSING;
+            $result->warnings[] = \sprintf('%s does not exist on the vendor, and uploading your local variable %s was not approved — run `llmor sync` on a terminal and confirm, or pass --yes.', $secret->name, $secret->source->value);
+
+            return $result;
         }
 
         $created = $this->api->create($secret->name, $secret->description, $value);

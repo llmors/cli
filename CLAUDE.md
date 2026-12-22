@@ -365,13 +365,15 @@ credential belongs here and link config should carry at most a secret's *name*.
   manifest declares one: for a user without the permission the endpoint answers 401, which
   `LlmorClient` treats as an expired session and signs in again. Missing remotely → created
   from `[source]`; no value available → `missing` (its own `SyncOutcome` action, a warning, not
-  a failure). Existing → only `description` is reconciled; the value is never compared (it
+  a failure). An `[env]` value is uploaded only after the user confirms variable → secret
+  (`--yes` non-interactively; otherwise `missing`), because the manifest picks the variable. Existing → only `description` is reconciled; the value is never compared (it
   can't be read) and never sent. A dry run never resolves a value. **`sync` never runs an
   `[exec]` source** — it is a command from a committed file, and `sync` is what people run on
   any checkout — so such a secret is `missing` and points at `secrets:rotate`, which shows the
   command and asks. `[env]` may not name a `LLMOR_*` variable (the CLI's own settings,
   `LLMOR_SECRET` included). Anything a user approves (a sink, a source) is printed through
-  `OutputStyle::literal()`, so formatter tags and escape bytes can't hide part of it. After the functions pass, every name in a synced function's `secret_schema`
+  `OutputStyle::literal()`, so formatter tags, escape bytes and invisible or bidi characters
+  can't hide part of it (`literalLines()` for messages that span lines). After the functions pass, every name in a synced function's `secret_schema`
   the vendor lacks is a warning (one functions-list call).
 - `[value]` in a `: Secret` is a parse error on purpose. `secrets:set` reads from a hidden
   prompt or stdin (`--stdin`), never argv; `secrets:rotate` re-reads the `[source]`.
@@ -399,17 +401,21 @@ membership only (no ACL check server-side).
   resolves it. `claimedClientIds()` spans every declaration, live and retiring.
 - Rotation is **two-phase** by default: `clients:rotate` mints a new generation and moves the
   old client to `retiring`; `clients:retire` (rotate + switch off) runs after the consumer is
-  deployed and refuses a key whose current token is undelivered (`--force` overrides).
+  deployed and refuses a key whose current token is undelivered or a client whose remote name
+  isn't the recorded one (`--force` overrides both), and always any key's current client.
   `--now` rotates in place. `clients:revoke` is rotate + off + forget.
 - Sinks: `exec` gets the token on **stdin** (`{token}` in a command is a parse error), `file`
   upserts a line whose rendered text before `{token}` is its identity, writes atomically,
-  keeps the file's mode (0600 when new) and **refuses a path git doesn't ignore**. No
-  `[deliver]` → the token is shown once on an interactive terminal. Placeholders (`{key}
+  keeps the file's mode (0600 when new), resolves symlinked directories, refuses a symlink and
+  **refuses a path git doesn't ignore**. No `[deliver]` → the token is shown once, only when
+  stdin and stdout are a real terminal (Symfony's `isInteractive()` is true in a pipeline). Placeholders (`{key}
   {KEY} {app} {client} {declaration}`) are checked at parse time and every substituted value
   must match `[A-Za-z0-9_.-]+`; the token must match `ClientToken::PATTERN`.
 - `[deliver]` makes the CLI run commands from a committed file, so it only ever runs from
   `clients:*`, after a dry pass shows exactly what will run and the user confirms (`--yes`
-  non-interactively). `sync` only *reports* client drift (missing / undelivered / retiring),
+  non-interactively). The real pass mints only what that dry pass planned
+  (`ClientManager::approvals()`), and every sink must be describable *before* a token exists.
+  `sync` only *reports* client drift (missing / undelivered / retiring),
   from the lock alone.
 - `apps:import` withholds the declaration text (terminal and `--json`) when a function config
   key looks like a credential, and says to move it into a `: Secret`.

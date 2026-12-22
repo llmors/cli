@@ -69,7 +69,7 @@ final class SecretsRotateCommand extends AbstractSecretsCommand
 
             $value = $this->resolver($input, $io)->resolve($secret);
             if (null === $value) {
-                throw new SecretValueException(\sprintf('The source of %s (%s) gave no value — nothing changed.', $secret->name, OutputStyle::literal($secret->source->describe())));
+                throw new SecretValueException(\sprintf('The source of %s (%s) gave no value — nothing changed.', $secret->name, $secret->source->describe()));
             }
 
             if (null === $existing) {
@@ -80,14 +80,14 @@ final class SecretsRotateCommand extends AbstractSecretsCommand
                 $io->success(\sprintf('Rotated %s (#%d) from %s.', $secret->name, $existing->id, OutputStyle::literal($secret->source->describe())));
             }
         } catch (AuthenticationException $e) {
-            $io->error($e->getMessage());
+            $io->error(OutputStyle::literalLines($e->getMessage()));
             $io->hint('Rotating secrets needs the vendor:secrets:manage permission on this vendor.');
 
             return Command::FAILURE;
         } catch (ApiException $e) {
             return $this->renderApiError($io, $e);
         } catch (ManifestException|SyncException|SecretValueException $e) {
-            $io->error($e->getMessage());
+            $io->error(OutputStyle::literalLines($e->getMessage()));
 
             return Command::FAILURE;
         }

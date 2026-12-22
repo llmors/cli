@@ -45,10 +45,10 @@ final class ClientDefinitionBuilder
     ];
 
     /** A consumer key — it lands in commands and file lines, so keep it shell- and quote-safe. */
-    private const TARGET_KEY_PATTERN = '/^[A-Za-z0-9_.-]{1,128}$/';
+    private const TARGET_KEY_PATTERN = '/^[A-Za-z0-9_.-]{1,128}$/D';
 
     /** A bare positive integer, addressing an app outside this manifest by id. */
-    private const POSITIVE_INT_PATTERN = '/^[1-9][0-9]*$/';
+    private const POSITIVE_INT_PATTERN = '/^[1-9][0-9]*$/D';
 
     /**
      * @throws ManifestException

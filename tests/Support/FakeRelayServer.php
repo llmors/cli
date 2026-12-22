@@ -195,7 +195,7 @@ final class FakeRelayServer
     private static function serverFrame(int $opcode, string $payload, bool $fin = true): string
     {
         $length = \strlen($payload);
-        $header = \chr(($fin ? 0x80 : 0x00) | $opcode);
+        $header = \chr(($fin ? 0x80 : 0x00) | ($opcode & 0x0F));
 
         if ($length < 126) {
             $header .= \chr($length);

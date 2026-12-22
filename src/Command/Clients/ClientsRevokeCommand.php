@@ -52,7 +52,14 @@ final class ClientsRevokeCommand extends AbstractClientsCommand
 
                     return Command::FAILURE;
                 }
-                if (!$io->confirm(\sprintf('Revoke the token of %s → %s? Whatever uses it stops working now.', $client->declaration, $target->key), false)) {
+                // Name the client the server has under that id, not just what the lock file says.
+                $manager = new ClientManager(new ClientApi($this->client, $this->resolveVendorId()), $this->lockFile($manifest, true), $this->vendorKey(), $manifest, new SinkFactory(), $this->clock);
+                $planned = $manager->revoke($client, $target, true);
+                if ($planned->failed()) {
+                    return $this->report($io, [$planned], $json, false, null);
+                }
+
+                if (!$io->confirm(\sprintf('Revoke client #%d %s on app %s, the token of %s → %s? Whatever uses it stops working now.', $planned->clientId, OutputStyle::literal($planned->clientName), OutputStyle::literal($planned->app), $client->declaration, $target->key), false)) {
                     $io->note('Nothing changed.');
 
                     return Command::SUCCESS;
@@ -64,7 +71,7 @@ final class ClientsRevokeCommand extends AbstractClientsCommand
 
             return $this->report($io, [$manager->revoke($client, $target, $dryRun)], $json, $dryRun, $dryRun ? null : $lock);
         } catch (ManifestException|SyncException $e) {
-            $io->error($e->getMessage());
+            $io->error(OutputStyle::literalLines($e->getMessage()));
 
             return Command::FAILURE;
         } catch (ApiException $e) {

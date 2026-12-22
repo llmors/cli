@@ -53,12 +53,64 @@ final class SecretsCommandTest extends TestCase
         $api = $this->api();
         $tester = $this->sync($api, ['BN_TOKEN_FOR_TEST' => self::VALUE]);
 
+        $tester->setInputs(['yes']);
         self::assertSame(0, $tester->execute([]), $tester->getDisplay());
+        self::assertStringContainsString('local variable BN_TOKEN_FOR_TEST as the vendor secret BN_MANAGER_TOKEN', $tester->getDisplay());
 
         $create = $api->findCall('POST', '#/v1/vendors/42/secrets$#');
         self::assertSame(['name' => 'BN_MANAGER_TOKEN', 'description' => 'bn-manager client 20', 'value' => self::VALUE], $create['body'] ?? null);
         self::assertStringContainsString('value from env BN_TOKEN_FOR_TEST', $tester->getDisplay());
         self::assertStringNotContainsString(self::VALUE, $tester->getDisplay());
+    }
+
+    public function testAnEnvValueIsNeverUploadedWithoutApproval(): void
+    {
+        foreach ([[['no'], true, []], [[], false, []], [[], true, ['--json' => true]]] as [$answers, $interactive, $options]) {
+            $api = $this->api();
+            $tester = $this->sync($api, ['BN_TOKEN_FOR_TEST' => self::VALUE]);
+            $tester->setInputs($answers);
+
+            self::assertSame(0, $tester->execute($options, ['interactive' => $interactive]), $tester->getDisplay());
+            self::assertSame([], $api->writes());
+            self::assertStringContainsString('was not approved', $tester->getDisplay());
+            self::assertStringNotContainsString(self::VALUE, $tester->getDisplay());
+        }
+
+        $api = $this->api();
+        $tester = $this->sync($api, ['BN_TOKEN_FOR_TEST' => self::VALUE]);
+        self::assertSame(0, $tester->execute(['--yes' => true], ['interactive' => false]), $tester->getDisplay());
+        self::assertSame(['POST /v1/vendors/42/secrets'], $api->writes());
+    }
+
+    public function testRotateShowsWhereTheCommandRunsAndEscapesItsErrors(): void
+    {
+        \mkdir($this->projectDir.'/tools');
+        $this->writeProjectFile('llmor.scsc', <<<'SCSC'
+            bn_token: Secret {
+              [name]   = 'BN_MANAGER_TOKEN'
+              [source] = { [exec] = { command = 'printf "\\033[8mhidden" >&2; exit 1'  cwd = './tools' } }
+            }
+            SCSC);
+
+        $tester = new CommandTester(new SecretsRotateCommand(TestClient::forApi($this->api(), $this->projectDir), TestClient::VENDOR_KEY, $this->projectDir));
+        $tester->setInputs(['yes']);
+
+        self::assertSame(1, $tester->execute(['secret' => 'bn_token']));
+        self::assertMatchesRegularExpression('#exit 1` in \S*/tools\?#', $tester->getDisplay());
+        self::assertStringContainsString('\\x1B[8mhidden', $tester->getDisplay());
+        self::assertStringNotContainsString("\e", $tester->getDisplay());
+    }
+
+    public function testAPromptDescriptionCannotRestyleTheTerminal(): void
+    {
+        $this->writeProjectFile('llmor.scsc', "bn_token: Secret { [name] = 'BN_MANAGER_TOKEN' [description] = 'x\e[8m<options=conceal>y' [source] = { [prompt] = true } }");
+
+        $tester = $this->sync($this->api(), []);
+        $tester->setInputs(['']);
+        $tester->execute([]);
+
+        self::assertStringContainsString('\\x1B[8m<options=conceal>y', $tester->getDisplay());
+        self::assertStringNotContainsString("\e", $tester->getDisplay());
     }
 
     public function testAnExistingSecretNeverHasItsValueSent(): void

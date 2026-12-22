@@ -60,14 +60,14 @@ final class SecretsSetCommand extends AbstractSecretsCommand
                 $io->success(\sprintf('Replaced the value of %s (#%d).', $secret->name, $existing->id));
             }
         } catch (AuthenticationException $e) {
-            $io->error($e->getMessage());
+            $io->error(OutputStyle::literalLines($e->getMessage()));
             $io->hint('Setting secrets needs the vendor:secrets:manage permission on this vendor.');
 
             return Command::FAILURE;
         } catch (ApiException $e) {
             return $this->renderApiError($io, $e);
         } catch (ManifestException|SyncException|SecretValueException $e) {
-            $io->error($e->getMessage());
+            $io->error(OutputStyle::literalLines($e->getMessage()));
 
             return Command::FAILURE;
         }

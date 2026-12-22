@@ -28,7 +28,7 @@ final class AppDefinitionBuilder
     private const BLOCK_KEYS = ['parameters', 'functions', 'subagents'];
 
     /** A bare positive integer — an `[id]` pin, or a `[app]` that addresses an app directly. */
-    private const POSITIVE_INT_PATTERN = '/^[1-9][0-9]*$/';
+    private const POSITIVE_INT_PATTERN = '/^[1-9][0-9]*$/D';
 
     /**
      * The app types the server ships today. Used only to phrase a better local error;

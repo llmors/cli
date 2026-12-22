@@ -20,7 +20,7 @@ namespace Llmor\Cli\Manifest;
 final class ClientDefinition
 {
     /** A client name prefix: becomes `<prefix>-YYYY-MM` on the server. */
-    public const PREFIX_PATTERN = '/^[A-Za-z0-9][A-Za-z0-9_.-]{0,199}$/';
+    public const PREFIX_PATTERN = '/^[A-Za-z0-9][A-Za-z0-9_.-]{0,199}$/D';
 
     /**
      * @param string             $declaration the declaration name in the manifest

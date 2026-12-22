@@ -37,17 +37,21 @@ final class FileSink implements TokenSink
         return $this->label;
     }
 
+    /**
+     * The whole line and the real path, symlinked directories resolved: this is what the
+     * user approves, so nothing about the write may be left out.
+     */
     public function describe(DeliveryContext $context): string
     {
-        [$prefix] = $this->parts($context);
+        $path = $this->checkedPath($context);
+        [$prefix, $suffix] = $this->parts($context);
 
-        return \sprintf('write `%s…` into %s', $prefix, $this->resolvedPath($context));
+        return \sprintf('write `%s<token>%s` into %s', $prefix, $suffix, $path);
     }
 
     public function deliver(DeliveryContext $context, ClientToken $token): void
     {
-        $path = $this->resolvedPath($context);
-        $this->assertIgnored($path);
+        $path = $this->checkedPath($context);
 
         [$prefix, $suffix] = $this->parts($context);
         $line = $prefix.$token->reveal().$suffix;
@@ -58,22 +62,39 @@ final class FileSink implements TokenSink
             throw new DeliveryException(\sprintf('Cannot read %s.', $path));
         }
 
-        $content = self::upsert($content, $prefix, $line);
-
-        $dir = \dirname($path);
-        if (!\is_dir($dir)) {
-            throw new DeliveryException(\sprintf('Cannot write %s: the directory does not exist.', $path));
-        }
-
         $mode = $exists ? (@\fileperms($path) ?: 0o600) & 0o777 : 0o600;
-        $temp = $path.'.llmor-tmp';
-        if (false === @\file_put_contents($temp, $content)) {
+        self::replaceFile($path, self::upsert($content, $prefix, $line), $mode);
+    }
+
+    /**
+     * Write atomically through a temp file that is private from its first byte, has an
+     * unpredictable name, and is never an existing file or symlink (mode `x`).
+     *
+     * @throws DeliveryException
+     */
+    private static function replaceFile(string $path, string $content, int $mode): void
+    {
+        $temp = \sprintf('%s.%s.llmor-tmp', $path, \bin2hex(\random_bytes(8)));
+
+        $umask = \umask(0o077);
+        $handle = @\fopen($temp, 'x');
+        \umask($umask);
+        if (false === $handle) {
             throw new DeliveryException(\sprintf('Cannot write %s.', $temp));
         }
-        @\chmod($temp, $mode);
-        if (!@\rename($temp, $path)) {
-            @\unlink($temp);
 
+        $done = false;
+        try {
+            $written = @\fwrite($handle, $content);
+            $closed = \fclose($handle);
+            $done = \strlen($content) === $written && $closed && @\chmod($temp, $mode) && @\rename($temp, $path);
+        } finally {
+            if (!$done) {
+                @\unlink($temp);
+            }
+        }
+
+        if (!$done) {
             throw new DeliveryException(\sprintf('Cannot write %s.', $path));
         }
     }
@@ -115,9 +136,27 @@ final class FileSink implements TokenSink
         return [$context->expand($before), $context->expand($after)];
     }
 
-    private function resolvedPath(DeliveryContext $context): string
+    /**
+     * The path with its directory resolved, refused when a token must not go there.
+     *
+     * @throws DeliveryException
+     */
+    private function checkedPath(DeliveryContext $context): string
     {
-        return $context->expand($this->path);
+        $path = $context->expand($this->path);
+
+        $dir = \realpath(\dirname($path));
+        if (false === $dir || !\is_dir($dir)) {
+            throw new DeliveryException(\sprintf('Cannot write %s: the directory does not exist.', $path));
+        }
+
+        $path = \rtrim($dir, '/').'/'.\basename($path);
+        if (\is_link($path)) {
+            throw new DeliveryException(\sprintf('Refusing to write a token into %s: it is a symbolic link. Name the real file in [deliver].', $path));
+        }
+        $this->assertIgnored($path);
+
+        return $path;
     }
 
     /**
@@ -128,9 +167,6 @@ final class FileSink implements TokenSink
     private function assertIgnored(string $path): void
     {
         $dir = \dirname($path);
-        if (!\is_dir($dir)) {
-            return;
-        }
 
         try {
             $this->runner->run('git rev-parse --is-inside-work-tree', $dir);

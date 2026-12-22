@@ -47,6 +47,9 @@ final class ClientManager
 
     /**
      * @param Closure(): DateTimeImmutable|null $clock
+     * @param array<string, list<string>>|null  $approved the deliveries the user approved, from
+     *                                                    {@see approvals()}; a real run refuses to
+     *                                                    mint anything else. Null for no such check
      */
     public function __construct(
         private readonly ClientApi $api,
@@ -55,8 +58,29 @@ final class ClientManager
         private readonly Manifest $manifest,
         private readonly SinkFactory $sinks,
         private readonly ?Closure $clock = null,
+        private readonly ?array $approved = null,
     ) {
         $this->claimed = $lock->claimedClientIds($vendorKey);
+    }
+
+    /**
+     * What a dry pass showed the user, in the shape the real pass checks itself against.
+     * A change that failed to plan was never shown, so it is not in here.
+     *
+     * @param list<ClientChange> $planned
+     *
+     * @return array<string, list<string>>
+     */
+    public static function approvals(array $planned): array
+    {
+        $approved = [];
+        foreach ($planned as $change) {
+            if ($change->needsDelivery && ClientChange::FAILED !== $change->action) {
+                $approved[$change->declaration.' → '.$change->key] = $change->plannedDeliveries;
+            }
+        }
+
+        return $approved;
     }
 
     /**
@@ -145,16 +169,26 @@ final class ClientManager
      * leaked value is dead even if someone switches it back on) and switch it off.
      *
      * A key whose *current* token has not reached every sink is skipped unless forced:
-     * its consumer may still be running on the old one.
+     * its consumer may still be running on the old one. So is a client whose name is not
+     * the recorded one: the lock file is committed, and an edited id in it must not take
+     * down somebody else's client. One that is any key's current client is never retired.
+     *
+     * @param list<int>|null $only only these client ids, the ones the user approved
      *
      * @return list<ClientChange>
      */
-    public function retire(ClientDefinition $client, bool $force = false, bool $dryRun = false): array
+    public function retire(ClientDefinition $client, bool $force = false, bool $dryRun = false, ?array $only = null): array
     {
         $changes = [];
 
         foreach ($this->lock->retiring($this->vendorKey, $client->declaration) as $old) {
-            $change = new ClientChange($client->declaration, $old['key'], $client->target($old['key'])->app ?? '#'.$old['app_id'], ClientChange::RETIRED, $old['id'], $old['name']);
+            if (null !== $only && !\in_array($old['id'], $only, true)) {
+                continue;
+            }
+
+            $target = $client->target($old['key']);
+            $app = null !== $target && $this->appIdFor($target) === $old['app_id'] ? $target->app : '#'.$old['app_id'];
+            $change = new ClientChange($client->declaration, $old['key'], $app, ClientChange::RETIRED, $old['id'], $old['name']);
             $changes[] = $change;
 
             $current = $this->lock->client($this->vendorKey, $client->declaration, $old['key']);
@@ -164,12 +198,27 @@ final class ClientManager
                 continue;
             }
 
-            if ($dryRun) {
+            $holder = $this->lock->claimedClientIds($this->vendorKey, false)[$old['id']] ?? null;
+            if (null !== $holder) {
+                $change->action = ClientChange::FAILED;
+                $change->error = \sprintf('client #%d is the current client of %s, so it cannot be retired — check %s', $old['id'], $holder, AppLockFile::FILE_NAME);
                 continue;
             }
 
             try {
                 $remote = $this->api->forApp($old['app_id'])[$old['id']] ?? null;
+                if (null !== $remote) {
+                    $change->clientName = $remote->name;
+                    if (!$force && $remote->name !== $old['name']) {
+                        throw new ClientException(\sprintf('client #%d is named "%s", but %s records it as "%s" — make sure it is the right one, then pass --force', $old['id'], $remote->name, AppLockFile::FILE_NAME, $old['name']));
+                    }
+                }
+
+                if ($dryRun) {
+                    $change->notes[] = null === $remote ? 'already gone remotely' : \sprintf('last used %s, %d request(s)', $remote->lastUsed ?? 'never', $remote->requests);
+                    continue;
+                }
+
                 if (null === $remote) {
                     $change->notes[] = 'already gone remotely';
                 } else {
@@ -192,10 +241,15 @@ final class ClientManager
     /**
      * The incident button: kill the current token and switch the client off, then
      * forget it, so the next `clients:sync` mints a fresh one.
+     *
+     * It works on the app the lock file records, not the one the manifest names now:
+     * revoking is how a key is freed before it is pointed at another app.
      */
     public function revoke(ClientDefinition $client, ClientTarget $target, bool $dryRun = false): ClientChange
     {
-        $change = new ClientChange($client->declaration, $target->key, $target->app);
+        $recorded = $this->lock->client($this->vendorKey, $client->declaration, $target->key)['app_id'] ?? null;
+        $app = null === $recorded || $this->appIdFor($target) === $recorded ? $target->app : '#'.$recorded;
+        $change = new ClientChange($client->declaration, $target->key, $app);
 
         return $this->guard($change, function (int $appId) use ($client, $target, $change, $dryRun): ClientChange {
             $current = $this->current($client, $target, $appId, $change);
@@ -216,7 +270,7 @@ final class ClientManager
             $change->notes[] = \sprintf('`llmor clients:sync %s` mints a replacement', $client->declaration);
 
             return $change;
-        });
+        }, $recorded);
     }
 
     /**
@@ -280,11 +334,12 @@ final class ClientManager
      * than an exception, so one bad key never stops the others.
      *
      * @param Closure(int): ClientChange $operation receives the app id
+     * @param ?int                       $appId     the app to work on; null for the key's target
      */
-    private function guard(ClientChange $change, Closure $operation): ClientChange
+    private function guard(ClientChange $change, Closure $operation, ?int $appId = null): ClientChange
     {
         $target = $this->manifest->getClient($change->declaration)?->target($change->key);
-        $appId = null === $target ? null : $this->appIdFor($target);
+        $appId ??= null === $target ? null : $this->appIdFor($target);
 
         if (null === $appId) {
             $change->action = ClientChange::FAILED;
@@ -374,6 +429,8 @@ final class ClientManager
             return $this->plan($change, $sinks, $client, $target, $name);
         }
 
+        $this->assertApproved($sinks, $client, $target, $name);
+
         [$remote, $token] = $this->api->create($appId, $name);
         $change->clientId = $remote->id;
 
@@ -404,6 +461,8 @@ final class ClientManager
         if ($dryRun) {
             return $this->plan($change, $sinks, $client, $target, $remote->name);
         }
+
+        $this->assertApproved($sinks, $client, $target, $remote->name);
 
         $token = $this->api->rotate($appId, $remote->id);
         if (!$remote->active) {
@@ -443,6 +502,26 @@ final class ClientManager
             $change->error = \sprintf('no sink received the token, so client #%d was switched off — fix the delivery and run `llmor clients:sync %s` to issue it again', $remote->id, $client->declaration);
         } elseif ([] !== $change->undelivered) {
             $change->error = \sprintf('the token reached %s but not %s — `llmor clients:sync %s` rotates it and delivers to all of them again', \implode(', ', $change->delivered), \implode(', ', $change->undelivered), $client->declaration);
+        }
+    }
+
+    /**
+     * The last check before a token is minted: every sink can take it, and what is about
+     * to run is exactly what the user was shown.
+     *
+     * @param list<TokenSink> $sinks
+     *
+     * @throws ClientException
+     */
+    private function assertApproved(array $sinks, ClientDefinition $client, ClientTarget $target, string $name): void
+    {
+        $plan = $this->plan(new ClientChange($client->declaration, $target->key, $target->app), $sinks, $client, $target, $name);
+        if (null !== $plan->error) {
+            throw new ClientException($plan->error);
+        }
+
+        if (null !== $this->approved && ($this->approved[$client->declaration.' → '.$target->key] ?? null) !== $plan->plannedDeliveries) {
+            throw new ClientException('this delivery is not the one that was planned, so nothing was minted — run the command again');
         }
     }
 

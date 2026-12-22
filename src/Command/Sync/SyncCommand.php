@@ -71,6 +71,7 @@ final class SyncCommand extends AbstractManifestCommand
             ->addOption('secret', null, InputOption::VALUE_REQUIRED, 'Sync only the secret with this declaration name.')
             ->addOption('prune', null, InputOption::VALUE_NONE, 'Delete remote files that no longer exist locally.')
             ->addOption('dry-run', null, InputOption::VALUE_NONE, 'Show what would change without applying anything.')
+            ->addOption('yes', 'y', InputOption::VALUE_NONE, 'Upload the values of new secrets with an [env] source without asking.')
             ->addOption('json', null, InputOption::VALUE_NONE, 'Output the result as JSON.');
     }
 
@@ -115,7 +116,7 @@ final class SyncCommand extends AbstractManifestCommand
 
         $remoteSecrets = [] === $manifest->secrets
             ? null
-            : $this->syncSecrets($report, $secrets, $vendorId, $dryRun, $io, $input->isInteractive() && !$json);
+            : $this->syncSecrets($report, $secrets, $vendorId, $dryRun, $io, $input->isInteractive() && !$json, (bool) $input->getOption('yes'));
 
         $functionIds = $this->syncFunctions($report, $functions, $vendorId, $prune, $dryRun);
 
@@ -189,7 +190,7 @@ final class SyncCommand extends AbstractManifestCommand
      *
      * @return array<string, true>|null
      */
-    private function syncSecrets(SyncReport $report, array $secrets, int $vendorId, bool $dryRun, OutputStyle $io, bool $interactive): ?array
+    private function syncSecrets(SyncReport $report, array $secrets, int $vendorId, bool $dryRun, OutputStyle $io, bool $interactive, bool $yes): ?array
     {
         $api = new SecretApi($this->client, $vendorId);
 
@@ -212,7 +213,12 @@ final class SyncCommand extends AbstractManifestCommand
         $prompt = $interactive
             ? static fn (SecretDefinition $secret): ?string => self::askHidden($io, $secret)
             : null;
-        $synchronizer = new SecretSynchronizer($api, new SecretValueResolver($this->config, $prompt), $remote);
+        $approveEnv = match (true) {
+            $yes => static fn (SecretDefinition $secret): bool => true,
+            $interactive => static fn (SecretDefinition $secret): bool => $io->confirm(\sprintf('Upload the value of your local variable %s as the vendor secret %s? Every function of the vendor can read it.', $secret->source->value ?? '', $secret->name), false),
+            default => null,
+        };
+        $synchronizer = new SecretSynchronizer($api, new SecretValueResolver($this->config, $prompt), $remote, $approveEnv);
 
         $names = \array_fill_keys(\array_keys($remote), true);
         foreach ($secrets as $secret) {
@@ -270,7 +276,7 @@ final class SyncCommand extends AbstractManifestCommand
 
     private static function askHidden(OutputStyle $io, SecretDefinition $secret): ?string
     {
-        $question = new Question(\sprintf('Value for secret %s%s (hidden, empty to skip)', $secret->name, '' !== $secret->description ? ' — '.$secret->description : ''));
+        $question = new Question(\sprintf('Value for secret %s%s (hidden, empty to skip)', $secret->name, '' !== $secret->description ? ' — '.OutputStyle::literal($secret->description) : ''));
         $question->setHidden(true);
         $question->setHiddenFallback(false);
 

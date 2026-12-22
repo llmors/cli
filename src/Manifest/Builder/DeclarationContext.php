@@ -18,7 +18,7 @@ use Llmor\Cli\Manifest\ManifestException;
 final class DeclarationContext
 {
     /** Mirrors the server-side `function_key` validation; also used for app declaration names. */
-    public const KEY_PATTERN = '/^[a-zA-Z_][a-zA-Z0-9_]*$/';
+    public const KEY_PATTERN = '/^[a-zA-Z_][a-zA-Z0-9_]*$/D';
 
     /**
      * @param string $kind    the declared parent type, lowercased ('function', 'app')
